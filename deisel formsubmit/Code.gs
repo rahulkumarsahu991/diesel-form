@@ -251,7 +251,8 @@ function registerAdminToken_(body) {
 // NOTE: this used to be the "fleet s vehical" tab on a different spreadsheet
 // (below, still kept as PUMP_SHEET_ID since pumps still read from there) —
 // changed because that tab's Column C had gone empty.
-var VEHICLE_SHEET_ID = '1wgG2K9phHMQPvIskvXF1OBHxNHFk8pegrKCi0hvuF6U';
+// "Calling Sheet" of the new fleet spreadsheet (since Dec 2026): vehicle list, From/To and Current Location
+var VEHICLE_SHEET_ID = '1tIhN7AJmsuHtq7NC9aa6LjXxs1GpacM0dU1lfxUfnIQ';
 var VEHICLE_SHEET_NAME = 'Calling Sheet';
 var VEHICLE_COL = 3; // Column C
 var CALLING_FROM_COL = 11;    // Column K - From Location
@@ -1621,7 +1622,7 @@ function dispenseRequest_(body) {
 
 function listVehicles_() {
   var cache = CacheService.getScriptCache();
-  var cached = cache.get('vehicle_list');
+  var cached = cache.get('vehicle_list2');
   if (cached) return { ok: true, vehicles: JSON.parse(cached) };
 
   var ss = SpreadsheetApp.openById(VEHICLE_SHEET_ID);
@@ -1642,7 +1643,7 @@ function listVehicles_() {
   }
   vehicles.sort();
 
-  cache.put('vehicle_list', JSON.stringify(vehicles), 21600); // 6 hour cache (vehicle list rarely changes; speeds up form load)
+  cache.put('vehicle_list2', JSON.stringify(vehicles), 21600); // 6 hour cache (vehicle list rarely changes; speeds up form load)
   return { ok: true, vehicles: vehicles };
 }
 
@@ -1825,7 +1826,7 @@ function lookupDriverByVehicleToday_(vehicle) {
 // of a vehicle wins if it appears more than once.
 function getTripMap_(force) {
   var cache = CacheService.getScriptCache();
-  var key = 'tripmap_' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  var key = 'tripmap2_' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   if (!force) {
     var cached = cache.get(key);
     if (cached) return JSON.parse(cached);
@@ -2078,7 +2079,7 @@ function addPhotoColumns() {
 // normally needed (listVehicles_ never caches a truly empty result), but
 // covers the case where a previous empty read got cached before the switch.
 function clearVehicleListCache() {
-  CacheService.getScriptCache().remove('vehicle_list');
+  CacheService.getScriptCache().remove('vehicle_list2');
   Logger.log('Vehicle list cache cleared — next load will read fresh from the sheet.');
 }
 
