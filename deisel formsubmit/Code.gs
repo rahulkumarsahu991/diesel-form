@@ -272,12 +272,6 @@ var PUMP_SHEET_ID = '1EEks9zfIjnYKxARCN6nBTVTxboV19_i32Gg16BzGZdk';
 var PUMP_SHEET_NAME = 'NEW DIESEL&UREA';
 var PUMP_COL = 1; // Column A
 
-// Source sheet for the Route/Trip list — Column C (From) + Column D (To)
-var ROUTE_SHEET_ID = '1wgG2K9phHMQPvIskvXF1OBHxNHFk8pegrKCi0hvuF6U';
-var ROUTE_SHEET_NAME = 'Routes';
-var ROUTE_FROM_COL = 3; // Column C
-var ROUTE_TO_COL = 4;   // Column D
-
 // Attendance sheet: Vehicle No -> today's on-duty Driver ID/Name/Mobile.
 // Layout: Col A=Sl No, B=Driver ID, C=Driver Name, D=Mobile, then a pair of
 // columns per day of the month starting at E (Vehicle No that day, then
@@ -1675,35 +1669,26 @@ function listPumps_() {
   return { ok: true, pumps: pumps };
 }
 
+// Route/Trip suggestions: the different "From to To" trips currently in the Calling Sheet
+// (columns K and L), the same source the Route box is auto-filled from.
 function listRoutes_() {
   var cache = CacheService.getScriptCache();
-  var cached = cache.get('route_list');
+  var cached = cache.get('route_list2');
   if (cached) return { ok: true, routes: JSON.parse(cached) };
 
-  var ss = SpreadsheetApp.openById(ROUTE_SHEET_ID);
-  var sheet = findSheetLoose_(ss, ROUTE_SHEET_NAME);
-  if (!sheet) {
-    var names = ss.getSheets().map(function(s){ return s.getName(); });
-    return { ok: false, error: '"' + ROUTE_SHEET_NAME + '" tab not found. This sheet\'s tabs: ' + names.join(', ') };
-  }
-
-  var lastRow = sheet.getLastRow();
-  if (lastRow < 2) return { ok: true, routes: [] };
-
-  var lastCol = Math.max(ROUTE_FROM_COL, ROUTE_TO_COL);
-  var values = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  var map = buildTripInfoMap_();
   var seen = {};
   var routes = [];
-  for (var i = 0; i < values.length; i++) {
-    var from = String(values[i][ROUTE_FROM_COL - 1] || '').trim();
-    var to = String(values[i][ROUTE_TO_COL - 1] || '').trim();
-    if (!from || !to) continue;
-    var route = from + ' to ' + to;
-    if (!seen[route]) { seen[route] = true; routes.push(route); }
-  }
+  Object.keys(map).forEach(function(vehicle) {
+    var route = map[vehicle].route;
+    if (!route || route.indexOf(' to ') === -1 || seen[route]) return;
+    seen[route] = true;
+    routes.push(route);
+  });
   routes.sort();
 
-  cache.put('route_list', JSON.stringify(routes), 21600); // 6 hour cache
+  // 30 min: the Calling Sheet changes through the day; an empty result is not kept
+  if (routes.length) cache.put('route_list2', JSON.stringify(routes), 1800);
   return { ok: true, routes: routes };
 }
 
