@@ -282,7 +282,8 @@ var ROUTE_TO_COL = 4;   // Column D
 // columns per day of the month starting at E (Vehicle No that day, then
 // TRUE/FALSE present). The tab is month-specific ("Attendance Oct", "Attendance Nov", ...)
 // and is picked automatically from today's month by attendanceSheetName_().
-var ATTENDANCE_SHEET_ID = '1wgG2K9phHMQPvIskvXF1OBHxNHFk8pegrKCi0hvuF6U';
+// New fleet spreadsheet since Dec 2026 (private: the account running this script must have access)
+var ATTENDANCE_SHEET_ID = '1tIhN7AJmsuHtq7NC9aa6LjXxs1GpacM0dU1lfxUfnIQ';
 function attendanceSheetName_() {
   return 'Attendance ' + Utilities.formatDate(new Date(), TIMEZONE, 'MMM');
 }
@@ -1791,7 +1792,7 @@ function liveSnapshot_() {
 // 10 min by the warm-up timer so callers never wait for the slow cold read).
 function getAttendanceMap_(force) {
   var cache = CacheService.getScriptCache();
-  var cacheKey = 'attmap3_' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  var cacheKey = 'attmap4_' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   if (!force) {
     var cached = cache.get(cacheKey);
     if (cached) return JSON.parse(cached);
@@ -1806,14 +1807,15 @@ function lookupDriverByVehicleToday_(vehicle) {
   if (!vehicle) return { ok: false, error: 'Provide a Vehicle No' };
   var target = String(vehicle).trim().toUpperCase();
 
-  var map = getAttendanceMap_();
+  var map = {}, attError = '';
+  try { map = getAttendanceMap_(); } catch (e) { attError = e.message; }
 
   // Route/Trip + Current Location from the Calling Sheet ride along in the same
   // response (one round trip for the form instead of two), even when no driver
   // is assigned today.
   var trip = getTripInfo_(target);
   var entry = map[target];
-  if (!entry) return { ok: false, error: 'No driver assigned to this vehicle today in Attendance sheet', route: trip.route, currentLocation: trip.currentLocation };
+  if (!entry) return { ok: false, error: attError ? ('Attendance sheet could not be opened: ' + attError) : 'No driver assigned to this vehicle today in Attendance sheet', route: trip.route, currentLocation: trip.currentLocation };
   return { ok: true, driverId: entry.driverId, name: entry.name, mobile: entry.mobile, route: trip.route, currentLocation: trip.currentLocation };
 }
 
