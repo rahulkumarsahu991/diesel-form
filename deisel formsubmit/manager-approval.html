@@ -159,6 +159,9 @@
   @media (max-width:480px){ .odo-hist{font-size:12px;padding:10px 8px;} .odo-hist td,.odo-hist th{padding-left:5px;padding-right:5px;} .odo-hist td:first-child,.odo-hist th:first-child{padding-left:10px;} }
   .odo-hist .oh-delta{margin-top:6px;font-weight:700;color:#1d4ed8;}
   .odo-hist .oh-delta.neg{color:#dc2626;}
+  .odo-line{margin-top:6px;padding:7px 10px;border-radius:8px;font-size:12.5px;font-weight:700;line-height:1.4;background:#dcfce7;border:1px solid #16a34a;color:#166534;}
+  .odo-line.neg{background:#fee2e2;border-color:#dc2626;color:#991b1b;}
+  .odo-line:empty{display:none;}
   .odo-hist .oh-msg{color:#6b7280;}
   .odo-hist .oh-tag{display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;}
   .odo-hist .oh-Pending{background:#fef3c7;color:#b45309;}
@@ -751,6 +754,15 @@
       var latest = withOdo ? Number(withOdo.odometerKm) : NaN;
       var delta = (isFinite(current) && isFinite(latest) && current > 0 && latest > 0)
         ? '<div class="oh-delta' + ((current - latest) < 0 ? ' neg' : '') + '">This request: ' + esc(row.odometerKm) + ' KM → ' + ((current - latest) >= 0 ? '+' : '') + (Math.round((current - latest) * 10) / 10) + ' KM since last fill</div>' : '';
+      var line = card.querySelector('[data-odo-line]');
+      if (line && delta) {
+        var diff = Math.round((current - latest) * 10) / 10;
+        var when = withOdo.createdAt || withOdo.dispensedAt;
+        line.classList.toggle('neg', diff < 0);
+        line.textContent = diff < 0
+          ? '⚠️ पिछली रिफ्यूलिंग का ओडोमीटर ' + latest + ' KM था' + (when ? ' (' + fmtDay_(when) + ')' : '') + ' — इस रिक्वेस्ट में ' + current + ' है, जो उससे कम है। कृपया रीडिंग जाँच लें। (' + diff + ' KM)'
+          : '✅ पिछली रिफ्यूलिंग से +' + diff + ' KM ज़्यादा (पिछला ओडोमीटर ' + latest + ' KM' + (when ? ', ' + fmtDay_(when) : '') + ')';
+      }
       box.innerHTML = title +
         '<table><thead><tr><th>Created</th><th>Dispensed</th><th>Odometer (KM)</th><th>Liters</th></tr></thead><tbody>' +
         rows.map(function(r){
@@ -805,7 +817,7 @@
         field('Route / Trip', 'routeTrip', row.routeTrip, editable) +
         field('Current Location', 'currentLocation', row.currentLocation, false) +
         field('Pump / Location', 'pumpLocation', row.pumpLocation, editable) +
-        field('Odometer (KM)', 'odometerKm', row.odometerKm, false) +
+        '<div><label>Odometer (KM)</label><input value="' + esc(row.odometerKm == null ? '' : row.odometerKm) + '" data-field="odometerKm" disabled><div class="odo-line" data-odo-line></div></div>' +
         field('Requested Liters', 'requestedLiters', row.requestedLiters, false) +
         '<div class="full"><div class="odo-hist" data-odo-hist><div class="oh-msg">Last 5 odometer readings load when you open this request…</div></div></div>' +
         field('Approved Liters', 'approvedLiters', row.approvedLiters || row.requestedLiters, editable, 'number') +
