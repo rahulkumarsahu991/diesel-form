@@ -289,9 +289,10 @@ function attendanceSheetName_() {
 function attendanceSheetCandidates_(ss) {
   var now = new Date();
   var prev = new Date(now.getFullYear(), now.getMonth() - 1, 15);
-  var names = [attendanceSheetName_(), 'Attendance ' + Utilities.formatDate(prev, TIMEZONE, 'MMM')];
+  // A plain "Attendance" tab (no month in the name) is used first; the month-named tabs still work too.
+  var names = ['Attendance', attendanceSheetName_(), 'Attendance ' + Utilities.formatDate(prev, TIMEZONE, 'MMM')];
   var sheets = [];
-  names.forEach(function(nm) { var s = findSheetLoose_(ss, nm); if (s) sheets.push(s); });
+  names.forEach(function(nm) { var s = findSheetLoose_(ss, nm); if (s && sheets.indexOf(s) === -1) sheets.push(s); });
   return sheets;
 }
 var ATTENDANCE_ID_COL = 2;     // Column B
