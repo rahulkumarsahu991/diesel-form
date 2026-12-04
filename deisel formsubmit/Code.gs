@@ -564,30 +564,35 @@ function rowToObj_(row) {
 function listRequests_(status, by, limit, source, opts) {
   opts = opts || {};
   var rows;
+  // A list with a limit (Admin's first 300, Live Status, Diesel Team "All") only needs the newest
+  // rows, so only those are read - much faster than reading 3500+ rows of every tab each time.
+  // Lists that filter by status / caller / dates still read everything.
+  var lim = Number(limit) || 0;
+  var tail = (lim && !status && !by && !opts.from && !opts.to) ? (source === 'all' || source === 'office' ? lim + 100 : lim * 2 + 300) : 0;
   if (source === 'team') {
     // Diesel Team's Pending / Approved / All tabs: Requests + Office-Tanker only. Credit and
     // Party Diesel entries have their own buttons there, so they are not sent with this list
     // (they were most of the "Approved" rows and made the download several times bigger).
-    rows = readRequestRows_(getSheet_(), status, by)
-      .concat(readRequestRows_(getOfficeSheet_(), status, by))
+    rows = readRequestRows_(getSheet_(), status, by, tail)
+      .concat(readRequestRows_(getOfficeSheet_(), status, by, tail))
       .filter(function(r){ return r.managerName !== CREDIT_MARKER && r.managerName !== PARTY_MARKER && !/^(CR|PD)\d/i.test(String(r.id)); });
   } else if (source === 'office') {
-    rows = readRequestRows_(getOfficeSheet_(), status, by);
+    rows = readRequestRows_(getOfficeSheet_(), status, by, tail);
   } else if (source === 'credit') {
-    rows = readRequestRows_(getCreditSheet_(), status, by)
-      .concat(readRequestRows_(getSheet_(), status, by).filter(function(r){ return r.managerName === CREDIT_MARKER; }));
+    rows = readRequestRows_(getCreditSheet_(), status, by, tail)
+      .concat(readRequestRows_(getSheet_(), status, by, tail).filter(function(r){ return r.managerName === CREDIT_MARKER; }));
   } else if (source === 'party') {
-    rows = readRequestRows_(getSheet_(), status, by).filter(function(r){ return r.managerName === PARTY_MARKER; });
+    rows = readRequestRows_(getSheet_(), status, by, tail).filter(function(r){ return r.managerName === PARTY_MARKER; });
   } else if (source === 'all') {
     // Credit Diesel now goes to the Diesel Team like any other request, so it
     // is part of the merged view (still its own sheet, still has its own
     // source='credit' view for the Admin's Credit Diesel window).
-    rows = readRequestRows_(getSheet_(), status, by)
-      .concat(readRequestRows_(getOfficeSheet_(), status, by))
-      .concat(readRequestRows_(getCreditSheet_(), status, by));
+    rows = readRequestRows_(getSheet_(), status, by, tail)
+      .concat(readRequestRows_(getOfficeSheet_(), status, by, tail))
+      .concat(readRequestRows_(getCreditSheet_(), status, by, tail));
   } else {
     // Manager's view: credit Back Date and Party Diesel rows skip the Manager, so they stay out.
-    rows = readRequestRows_(getSheet_(), status, by).filter(function(r){ return r.managerName !== CREDIT_MARKER && r.managerName !== PARTY_MARKER; });
+    rows = readRequestRows_(getSheet_(), status, by, tail).filter(function(r){ return r.managerName !== CREDIT_MARKER && r.managerName !== PARTY_MARKER; });
   }
   if (opts.from || opts.to) {
     // from / to are yyyy-MM-dd calendar days (IST) of Created At
@@ -604,10 +609,12 @@ function listRequests_(status, by, limit, source, opts) {
   return { ok: true, rows: rows, team: source === 'team' };
 }
 
-function readRequestRows_(sheet, status, by) {
+// tail > 0: read only the newest `tail` rows (rows are appended in order, so they are the newest).
+function readRequestRows_(sheet, status, by, tail) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
-  var data = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
+  var startRow = (tail && lastRow - 1 > tail) ? lastRow - tail + 1 : 2;
+  var data = sheet.getRange(startRow, 1, lastRow - startRow + 1, HEADERS.length).getValues();
   var byNorm = String(by || '').trim().toUpperCase();
   var rows = [];
   for (var i = data.length - 1; i >= 0; i--) { // newest first
@@ -1800,7 +1807,7 @@ function liveSnapshot_() {
              actualLiters: r.actualLiters, requestedBy: r.requestedBy, managerName: r.managerName, dispensedBy: r.dispensedBy };
   });
   var out = { ok: true, counts: counts, rows: recent };
-  try { cache.put('live_v1', JSON.stringify(out), 20); } catch (e) {}
+  try { cache.put('live_v1', JSON.stringify(out), 45); } catch (e) {}
   return out;
 }
 
@@ -2345,7 +2352,14 @@ function repairDatesWeb_() {
 // Timer entry point. It reads everything WITHOUT the script lock (the lock is taken only for
 // the few cells that really need fixing), so it can't hold up a Dispense / Approve / Submit.
 function autoRepairDates() {
-  backfillAllDates();
+  // Light version for the timer: newest 1000 rows of each tab, no Drive look-ups, so it never
+  // keeps the sheet busy for long. The Admin's "Fill Dates" button still repairs everything.
+  [getSheet_(), getOfficeSheet_(), getCreditSheet_()].forEach(function(sheet) {
+    var last = sheet.getLastRow();
+    if (last < 2) return;
+    var from = Math.max(2, last - 999);
+    restoreDatesForRows_(sheet, from, last - from + 1, false);
+  });
 }
 
 // Fires on every manual edit of the sheets. If a date cell (Created / Approved /

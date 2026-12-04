@@ -5,7 +5,7 @@
 /* Hung-call insurance. Google's Apps Script server sometimes leaves a call silent for 30-60 s while
    the very next identical call is answered in 3 s. Every call to the server is therefore repeated if
    it has not been answered in time and the FIRST answer wins:
-     - reading calls (GET): repeated after 9 s and again after 22 s;
+     - reading calls (GET): repeated once after 15 s (more copies only made a busy server busier);
      - saving calls that carry a clientId (submit request, dispense): repeated after 15 s and 30 s -
        the server recognises the clientId, so a repeat can never create or dispense twice.
    Other saving calls (approve / reject / delete) are never repeated. */
@@ -18,7 +18,7 @@
     var method = String((init && init.method) || 'GET').toUpperCase();
     var delays;
     if (method === 'GET') {
-      delays = [0, 9000, 22000];
+      delays = [0, 15000];
     } else if (method === 'POST' && init && typeof init.body === 'string' && init.body.length < 15000 && init.body.indexOf('"clientId"') !== -1) {
       // (a big body = a photo upload: sending it twice on a slow network would only make it slower)
       delays = [0, 15000, 30000];
