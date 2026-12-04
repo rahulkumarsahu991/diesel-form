@@ -303,6 +303,8 @@
   .cd-cancel{background:#f4f5f7;color:var(--ink);border:1px solid var(--border) !important;}
   .cd-confirm{background:#dc2626;color:#fff;}
   .cd-confirm:disabled{opacity:.6;cursor:not-allowed;}
+  .odo-d{display:inline-block;margin-top:3px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:800;white-space:nowrap;background:#dcfce7;color:#166534;border:1px solid #16a34a;cursor:help;}
+  .odo-d.neg{background:#fee2e2;color:#991b1b;border-color:#dc2626;}
 </style>
 </head>
 <body>
@@ -712,6 +714,42 @@
       .then(loadFull);
   }
 
+  /* KM since the vehicle's previous refuelling, under each Odometer value (same idea as the Caller /
+     Manager / Diesel Team forms): green "+N KM", red "-N KM" when the reading is lower. Worked out
+     from the requests already loaded on this page - no extra server call. Rejected requests are
+     not counted as a refuelling. Tap / hover the badge for the full sentence. */
+  var odoIdxFor = null, odoIdx = {};
+  function vehKey_(v){ return String(v || '').replace(/\s+/g, '').toUpperCase(); }
+  function odoTime_(r){ var t = new Date(r.createdAt).getTime(); return isNaN(t) ? 0 : t; }
+  function buildOdoIdx_(){
+    if (odoIdxFor === allRequests) return;
+    odoIdxFor = allRequests; odoIdx = {};
+    allRequests.forEach(function(r){
+      if (!(Number(r.odometerKm) > 0) || r.status === 'Rejected' || !odoTime_(r)) return;
+      var k = vehKey_(r.vehicleNo);
+      (odoIdx[k] = odoIdx[k] || []).push(r);
+    });
+    Object.keys(odoIdx).forEach(function(k){ odoIdx[k].sort(function(a, b){ return odoTime_(b) - odoTime_(a); }); });
+  }
+  function odoCell_(r){
+    var base = esc(r.odometerKm || '-');
+    var cur = Number(r.odometerKm), t = odoTime_(r);
+    if (!(cur > 0) || !t) return base;
+    buildOdoIdx_();
+    var list = odoIdx[vehKey_(r.vehicleNo)] || [], prev = null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id !== r.id && odoTime_(list[i]) < t) { prev = list[i]; break; }
+    }
+    if (!prev) return base;
+    var latest = Number(prev.odometerKm), diff = Math.round((cur - latest) * 10) / 10;
+    var day = new Date(prev.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    var full = diff < 0
+      ? '⚠️ पिछली रिफ्यूलिंग का ओडोमीटर ' + latest + ' KM था (' + day + ', ' + prev.id + ') — इस रिक्वेस्ट में ' + cur + ' है, जो उससे कम है। कृपया रीडिंग जाँच लें। (' + diff + ' KM)'
+      : '✅ पिछली रिफ्यूलिंग से +' + diff + ' KM ज़्यादा (पिछला ओडोमीटर ' + latest + ' KM, ' + day + ', ' + prev.id + ')';
+    return base + '<br><span class="odo-d' + (diff < 0 ? ' neg' : '') + '" title="' + esc(full) + '" onclick="event.stopPropagation();alert(this.title)">' +
+           (diff < 0 ? '⚠️ ' : '+') + diff + ' KM</span>';
+  }
+
   /* ---------- Credit Diesel — its own tab, only shown here ---------- */
   var creditBody = document.getElementById('creditBody');
   function loadCreditDiesel(){
@@ -726,7 +764,7 @@
             '<td data-label="Request ID" class="vsum"><b>' + esc(r.id) + '</b></td>' +
             '<td data-label="Date" class="vsum">' + fmtDate(r.createdAt) + '</td>' +
             '<td data-label="Vehicle" class="vsum">' + esc(r.vehicleNo) + '</td>' +
-            '<td data-label="Odometer (KM)">' + esc(r.odometerKm || '-') + '</td>' +
+            '<td data-label="Odometer (KM)">' + odoCell_(r) + '</td>' +
             '<td data-label="Driver">' + esc(r.driverName || '-') + '</td>' +
             '<td data-label="Liters">' + esc(r.requestedLiters) + '</td>' +
             '<td data-label="Requested By">' + esc(r.requestedBy) + '</td>' +
@@ -798,7 +836,7 @@
             '<td data-label="Request ID" class="vsum"><b>' + esc(r.id) + '</b></td>' +
             '<td data-label="Date" class="vsum">' + fmtDate(r.createdAt) + '</td>' +
             '<td data-label="Vehicle" class="vsum">' + esc(r.vehicleNo) + '</td>' +
-            '<td data-label="Odometer (KM)">' + esc(r.odometerKm || '-') + '</td>' +
+            '<td data-label="Odometer (KM)">' + odoCell_(r) + '</td>' +
             '<td data-label="Driver">' + esc(r.driverName || '-') + '</td>' +
             '<td data-label="Liters">' + esc(liters) + '</td>' +
             '<td data-label="Requested By">' + esc(r.requestedBy) + '</td>' +
@@ -871,7 +909,7 @@
         '<td data-label="Request ID" class="vsum"><b>' + esc(r.id) + '</b></td>' +
         '<td data-label="Date" class="vsum">' + fmtDate(r.createdAt) + '</td>' +
         '<td data-label="Vehicle" class="vsum">' + esc(r.vehicleNo) + '</td>' +
-        '<td data-label="Odometer (KM)">' + esc(r.odometerKm || '-') + '</td>' +
+        '<td data-label="Odometer (KM)">' + odoCell_(r) + '</td>' +
         '<td data-label="Driver">' + esc(r.driverName) + '</td>' +
         '<td data-label="Status" class="vsum"><span class="status-chip status-' + r.status + '">' + esc(r.status) + '</span></td>' +
         '<td data-label="Req. Liters">' + esc(r.requestedLiters) + '</td>' +
