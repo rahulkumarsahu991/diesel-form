@@ -19,7 +19,8 @@
     var delays;
     if (method === 'GET') {
       delays = [0, 9000, 22000];
-    } else if (method === 'POST' && init && typeof init.body === 'string' && init.body.indexOf('"clientId"') !== -1) {
+    } else if (method === 'POST' && init && typeof init.body === 'string' && init.body.length < 15000 && init.body.indexOf('"clientId"') !== -1) {
+      // (a big body = a photo upload: sending it twice on a slow network would only make it slower)
       delays = [0, 15000, 30000];
     } else {
       return origFetch(input, init);

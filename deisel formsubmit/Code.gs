@@ -359,6 +359,7 @@ function doPost(e) {
   try {
     var body = JSON.parse(e.postData.contents);
     var action = body.action;
+    if (action === 'notify') return jsonOut_(notifyRequest_(body));
     if (action === 'create') return jsonOut_(createRequest_(body));
     if (action === 'createOffice') return jsonOut_(createOfficeRequest_(body));
     if (action === 'createCredit') return jsonOut_(createCreditRequest_(body));
@@ -916,6 +917,35 @@ function nextRequestSeq_(sheet) {
   return maxSeqInSheet_(sheet, /^DSL(\d+)$/) + 1;
 }
 
+// New-request phone notifications are not sent while the caller is waiting: when the form asks for it
+// (deferNotify) they are parked for a few minutes and sent by the form's follow-up 'notify' call.
+function deliverPush_(body, id, groups) {
+  if (!body || !body.deferNotify) { sendPushBatch_(groups); return; }
+  try {
+    var spec = groups.map(function(g) {
+      var role = g.onInvalid === removeManagerToken_ ? 'manager' : (g.onInvalid === removeDieselToken_ ? 'diesel' : 'admin');
+      return { role: role, title: g.title, body: g.body, link: g.link };
+    });
+    CacheService.getScriptCache().put('push_' + id, JSON.stringify(spec), 600);
+  } catch (e) { sendPushBatch_(groups); }
+}
+function notifyRequest_(body) {
+  var id = String((body && body.id) || '');
+  var cache = CacheService.getScriptCache();
+  var saved = id ? cache.get('push_' + id) : null;
+  if (!saved) return { ok: true, sent: false };
+  cache.remove('push_' + id);
+  var roles = {
+    manager: [getManagerTokens_, removeManagerToken_],
+    diesel: [getDieselTokens_, removeDieselToken_],
+    admin: [getAdminTokens_, removeAdminToken_]
+  };
+  sendPushBatch_(JSON.parse(saved).map(function(s) {
+    return { tokens: roles[s.role][0](), title: s.title, body: s.body, link: s.link, onInvalid: roles[s.role][1] };
+  }));
+  return { ok: true, sent: true };
+}
+
 function createRequest_(body) {
   var early = dupRequestId_(body);
   if (early) return { ok: true, requestId: early, duplicate: true };
@@ -986,7 +1016,7 @@ function createRequest_(body) {
   // (see sendPushBatch_) instead of two sequential calls, so the caller's
   // "Submitted!" response isn't waiting behind both.
   var newReqBody = (body.vehicleNo || 'Vehicle') + ' — requested by ' + (body.requestedBy || 'Calling Team') + ' (' + id + ')';
-  sendPushBatch_([
+  deliverPush_(body, id, [
     { tokens: getManagerTokens_(), title: '🆕 New Diesel Request', body: newReqBody, link: 'https://diesel-form.vercel.app/manager-approval.html', onInvalid: removeManagerToken_ },
     { tokens: getAdminTokens_(), title: '🆕 New Diesel Request', body: newReqBody, link: 'https://diesel-form.vercel.app/index.html', onInvalid: removeAdminToken_ }
   ]);
@@ -1068,7 +1098,7 @@ function createCreditRequest_(body) {
     lock.releaseLock();
   }
   var creditBody = (body.vehicleNo || 'Vehicle') + ' — ' + (String(body.requestedLiters || '').trim().toLowerCase() === 'full' ? 'Full tank' : (Number(body.requestedLiters) || 0) + 'L') + ' credit diesel by ' + (body.requestedBy || 'Calling Team') + ' (' + id + ')';
-  sendPushBatch_([
+  deliverPush_(body, id, [
     { tokens: getDieselTokens_(), title: '💳 Credit Diesel — Ready to Dispense', body: creditBody, link: 'https://diesel-form.vercel.app/diesel-dispense.html', onInvalid: removeDieselToken_ },
     { tokens: getAdminTokens_(), title: '💳 New Credit Diesel', body: creditBody, link: 'https://diesel-form.vercel.app/index.html', onInvalid: removeAdminToken_ }
   ]);
@@ -1203,7 +1233,7 @@ function createPartyRequest_(body) {
     lock.releaseLock();
   }
   var pdBody = (body.vehicleNo || 'Vehicle') + ' — party diesel by ' + (body.requestedBy || 'Calling Team') + ' (' + id + ')';
-  sendPushBatch_([
+  deliverPush_(body, id, [
     { tokens: getDieselTokens_(), title: '🤝 Party Diesel — Ready to Dispense', body: pdBody, link: 'https://diesel-form.vercel.app/diesel-dispense.html', onInvalid: removeDieselToken_ },
     { tokens: getAdminTokens_(), title: '🤝 New Party Diesel', body: pdBody, link: 'https://diesel-form.vercel.app/index.html', onInvalid: removeAdminToken_ }
   ]);
@@ -1303,12 +1333,12 @@ function createBackDateRequest_(body) {
   var bdBody = (body.vehicleNo || 'Vehicle') + ' — back-dated request by ' + (body.requestedBy || 'Calling Team') + ' (' + id + ')';
   if (isCredit || isParty) {
     var directLabel = isParty ? '🤝 Party Diesel' : '💳 Credit Diesel';
-    sendPushBatch_([
+    deliverPush_(body, id, [
       { tokens: getDieselTokens_(), title: directLabel + ' (Back Date) — Ready to Dispense', body: bdBody, link: 'https://diesel-form.vercel.app/diesel-dispense.html', onInvalid: removeDieselToken_ },
       { tokens: getAdminTokens_(), title: 'New ' + directLabel + ' (Back Date)', body: bdBody, link: 'https://diesel-form.vercel.app/index.html', onInvalid: removeAdminToken_ }
     ]);
   } else {
-    sendPushBatch_([
+    deliverPush_(body, id, [
       { tokens: getManagerTokens_(), title: '🆕 New Diesel Request (Back Date)', body: bdBody, link: 'https://diesel-form.vercel.app/manager-approval.html', onInvalid: removeManagerToken_ },
       { tokens: getAdminTokens_(), title: '🆕 New Diesel Request (Back Date)', body: bdBody, link: 'https://diesel-form.vercel.app/index.html', onInvalid: removeAdminToken_ }
     ]);

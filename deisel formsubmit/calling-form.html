@@ -19,7 +19,8 @@
     var delays;
     if (method === 'GET') {
       delays = [0, 9000, 22000];
-    } else if (method === 'POST' && init && typeof init.body === 'string' && init.body.indexOf('"clientId"') !== -1) {
+    } else if (method === 'POST' && init && typeof init.body === 'string' && init.body.length < 15000 && init.body.indexOf('"clientId"') !== -1) {
+      // (a big body = a photo upload: sending it twice on a slow network would only make it slower)
       delays = [0, 15000, 30000];
     } else {
       return origFetch(input, init);
@@ -716,7 +717,7 @@
   var callerPhotoRemove = document.getElementById('callerPhotoRemove');
 
   function compressPhoto_(file, onOk, onErr){
-    var maxDim = 900, quality = 0.55;
+    var maxDim = 800, quality = 0.5;
     function fromSource(w0, h0, source, cleanup){
       var w = w0, h = h0;
       if (w > maxDim || h > maxDim) {
@@ -1136,6 +1137,29 @@
     vehicleHistoryBox.style.display = 'none';
   }
 
+  /* A submit never hangs for ever: after the time limit it is kept on the phone (outbox) and re-sent
+     automatically; the clientId stops the server creating it twice. */
+  function postWithLimit_(payload){
+    var body = JSON.stringify(payload);
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, body.length > 30000 ? 45000 : 20000) : null;
+    return fetch(APPS_SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: body,
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function(r){ return r.json(); })
+      .then(function(res){ if (timer) clearTimeout(timer); return res; },
+            function(err){ if (timer) clearTimeout(timer); throw err; });
+  }
+  // Phone notifications are sent AFTER the user already has the answer (fire-and-forget).
+  function sendNotify_(requestId){
+    try {
+      fetch(APPS_SCRIPT_URL, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'notify', id: requestId }) }).catch(function(){});
+    } catch (e) {}
+  }
+
   /* ---------- Outbox: submits that couldn't reach the server are kept in
      localStorage and re-sent (on reconnect, every 20s, and on page open). ---------- */
   var OUTBOX_KEY = 'dieselOutboxCalling';
@@ -1149,15 +1173,11 @@
     if (!list.length) return;
     outboxBusy_ = true;
     var item = list[0];
-    fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(item.payload)
-    })
-    .then(function(r){ return r.json(); })
+    postWithLimit_(item.payload)
     .then(function(res){
       outboxSet_(outboxGet_().filter(function(x){ return x.payload.clientId !== item.payload.clientId; }));
       outboxBusy_ = false;
+      if (res.ok) sendNotify_(res.requestId);
       if (res.ok) showMsg('ok', '✅ Saved request sent — Request ID: <span class="req-id">' + res.requestId + '</span>');
       else showMsg('err', '❌ A saved request was rejected: ' + esc(res.error));
       flushOutbox_();
@@ -1304,14 +1324,12 @@
     submitBtn.textContent = 'Submitting...';
     msgBox.className = 'msg';
 
-    fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload)
-    })
-    .then(function(r){ return r.json(); })
+    payload.deferNotify = true;
+    var slowTimer = setTimeout(function(){ submitBtn.textContent = 'Submitting... network slow hai ⏳'; }, 6000);
+    postWithLimit_(payload)
     .then(function(res){
       if (res.ok) {
+        sendNotify_(res.requestId);
         localStorage.setItem('dieselCallerName', payload.requestedBy);
         myNameInput.value = payload.requestedBy;
         if (partyMode && backDateVal) {
@@ -1337,7 +1355,7 @@
       // on this phone and re-send automatically — the clientId lets the server
       // ignore it if the first attempt actually went through.
       if (outboxAdd_({ payload: payload, ts: Date.now() })) {
-        showMsg('ok', '📡 Network is weak — your request is saved on this phone and will be sent automatically as soon as the network is back. Keep this page open.');
+        showMsg('ok', '📡 Network slow hai — aapki request phone mein SAVE ho gayi hai aur apne aap bheji jayegi. Dobara submit MAT karein, page khula rakhein.');
         resetAfterSubmit_();
         flushOutbox_();
       } else {
@@ -1345,6 +1363,7 @@
       }
     })
     .finally(function(){
+      clearTimeout(slowTimer);
       submitBtn.disabled = false;
       submitBtn.textContent = submitLabel_();
     });

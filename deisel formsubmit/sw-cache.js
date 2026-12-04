@@ -1,8 +1,7 @@
 // Shared page-cache logic (imported by sw-forms.js and firebase-messaging-sw.js).
-// Pages + logo are fetched from the network, but if the network hasn't answered
-// within 2.5s (weak signal) the last good copy is served from cache so the form
-// still opens at once. A fresh copy is always saved for the next visit.
-var PAGE_CACHE = 'diesel-pages-v1';
+// Pages + logo open INSTANTLY from the phone's copy (no waiting for a weak network); a fresh copy is
+// fetched in the background and used from the next opening on.
+var PAGE_CACHE = 'diesel-pages-v2';
 var PAGE_SHELL = ['/calling-form.html', '/office-form.html', '/manager-approval.html',
                   '/diesel-dispense.html', '/index.html', '/logo.png'];
 
@@ -28,25 +27,19 @@ self.addEventListener('fetch', function(event) {
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (!(req.mode === 'navigate' || /\.(html|png)$/i.test(url.pathname))) return;
-  event.respondWith(networkThenCache_(req));
+  if (req.cache === 'no-store') return; // explicit "give me the live file"
+  event.respondWith(cacheFirst_(event, req));
 });
 
-function networkThenCache_(req) {
+function cacheFirst_(event, req) {
   return caches.open(PAGE_CACHE).then(function(cache) {
-    return new Promise(function(resolve) {
-      var settled = false;
-      function done(res) { if (!settled) { settled = true; resolve(res); } }
-      var timer = setTimeout(function() {
-        cache.match(req, { ignoreSearch: true }).then(function(hit) { if (hit) done(hit); });
-      }, 2500);
-      fetch(req).then(function(res) {
-        clearTimeout(timer);
-        if (res && res.ok) cache.put(req, res.clone());
-        done(res);
-      }).catch(function() {
-        clearTimeout(timer);
-        cache.match(req, { ignoreSearch: true }).then(function(hit) { done(hit || Response.error()); });
+    return cache.match(req, { ignoreSearch: true }).then(function(hit) {
+      var fresh = fetch(req).then(function(res) {
+        if (res && res.ok) return cache.put(req, res.clone()).then(function() { return res; });
+        return res;
       });
+      if (hit) { event.waitUntil(fresh.catch(function() {})); return hit; }
+      return fresh;
     });
   });
 }
