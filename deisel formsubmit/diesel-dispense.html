@@ -100,6 +100,9 @@
   .msg.err{background:rgba(254,242,242,.8);color:var(--red);border:1px solid #fecaca;display:block;}
   .details{margin-top:4px;}
   .details .row, .receipt .row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:5px 0;border-bottom:1px dashed var(--border);}
+  .odo-line{margin:6px 0 2px;padding:7px 10px;border-radius:8px;font-size:12.5px;font-weight:700;line-height:1.4;background:#dcfce7;border:1px solid #16a34a;color:#166534;}
+  .odo-line.neg{background:#fee2e2;border-color:#dc2626;color:#991b1b;}
+  .odo-line:empty{display:none;}
   .details .row span:first-child, .receipt .row span:first-child{color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.3px;flex-shrink:0;}
   .details .row span:last-child, .receipt .row span:last-child{font-weight:700;text-align:right;font-size:14px;color:var(--ink);}
   .receipt{border:2px dashed var(--green);border-radius:10px;padding:18px;margin-top:16px;background:#fff;}
@@ -711,6 +714,68 @@
       .finally(function(){ btn.disabled = false; btn.textContent = 'Open Request'; });
   }
 
+  /* KM run since the vehicle's last refuelling, shown under the Odometer (same as Caller / Manager):
+     green "+N KM", red with "-N KM" when the reading is lower. App history + pump-sheet fills, one call,
+     kept on the phone for 15 min. */
+  var dispOdoCache = {};
+  function dispIstDay_(d){ return Math.floor((new Date(d).getTime() + 19800000) / 86400000); }
+  function dispDupPump_(p, appRows){
+    var pDay = dispIstDay_(p.dispensedAt || p.createdAt), pL = Number(p.actualLiters);
+    return (appRows || []).some(function(a){
+      if (!a.createdAt) return false;
+      var from = dispIstDay_(a.createdAt) - 1, to = dispIstDay_(a.dispensedAt || a.createdAt) + 1;
+      if (isNaN(from) || isNaN(to) || pDay < from || pDay > to) return false;
+      var aL = Number(a.actualLiters);
+      if (!(aL > 0)) return true;
+      return Math.abs(pL - aL) <= Math.max(1, aL * 0.03);
+    });
+  }
+  function dispDay_(d){
+    var t = new Date(d);
+    return isNaN(t.getTime()) ? '' : t.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+  function loadDispOdo_(row){
+    var cur = Number(row.odometerKm), vehicle = String(row.vehicleNo || '').trim();
+    if (!(cur > 0) || !vehicle || !APPS_SCRIPT_URL) return;
+    var key = vehicle.toUpperCase() + '|' + row.id, p = dispOdoCache[key];
+    if (!p) {
+      try {
+        var saved = JSON.parse(localStorage.getItem('dodo1_' + key) || 'null');
+        if (saved && Date.now() - saved.t < 15 * 60 * 1000) p = Promise.resolve(saved.rows);
+      } catch (e) {}
+    }
+    if (!p) {
+      p = fetch(APPS_SCRIPT_URL + '?action=history&limit=5&includeOpen=1&withPump=1&exclude=' + encodeURIComponent(row.id) + '&vehicle=' + encodeURIComponent(vehicle))
+        .then(function(r){ return r.json(); })
+        .then(function(res){
+          if (!res.ok) throw new Error(res.error || 'Error');
+          var app = res.rows || [];
+          var all = app.concat((res.pumpRows || []).filter(function(x){ return !dispDupPump_(x, app); }));
+          all.sort(function(a, b){
+            var ta = new Date(a.sortAt || a.dispensedAt || a.createdAt).getTime(), tb = new Date(b.sortAt || b.dispensedAt || b.createdAt).getTime();
+            return (isNaN(tb) ? -Infinity : tb) - (isNaN(ta) ? -Infinity : ta);
+          });
+          all = all.slice(0, 5);
+          try { localStorage.setItem('dodo1_' + key, JSON.stringify({ t: Date.now(), rows: all })); } catch (e) {}
+          return all;
+        });
+      p.catch(function(){ delete dispOdoCache[key]; });
+    }
+    dispOdoCache[key] = p;
+    p.then(function(rows){
+      var line = document.getElementById('dispOdoLine');
+      if (!line || !verifiedRow || verifiedRow.id !== row.id) return; // another request was opened meanwhile
+      var prev = rows.filter(function(r){ return Number(r.odometerKm) > 0; })[0];
+      if (!prev) return;
+      var latest = Number(prev.odometerKm), diff = Math.round((cur - latest) * 10) / 10;
+      var day = dispDay_(prev.createdAt || prev.dispensedAt);
+      line.classList.toggle('neg', diff < 0);
+      line.textContent = diff < 0
+        ? '⚠️ पिछली रिफ्यूलिंग का ओडोमीटर ' + latest + ' KM था' + (day ? ' (' + day + ')' : '') + ' — इस रिक्वेस्ट में ' + cur + ' है, जो उससे कम है। कृपया रीडिंग जाँच लें। (' + diff + ' KM)'
+        : '✅ पिछली रिफ्यूलिंग से +' + diff + ' KM ज़्यादा (पिछला ओडोमीटर ' + latest + ' KM' + (day ? ', ' + day : '') + ')';
+    }).catch(function(){ /* the line is only extra information */ });
+  }
+
   function showDispenseForm(row){
     if (window.pingServer_) window.pingServer_();
     document.getElementById('verifyCard').style.display = 'none';
@@ -727,6 +792,7 @@
       (isPartyRow_(row) && Number(row.ratePerLiter) > 0 ? detailRow('Rate per Liter (from Caller)', '₹ ' + row.ratePerLiter) : '') +
       (isPartyRow_(row) && Number(row.amount) > 0 ? detailRow('Amount (calculated)', '₹ ' + row.amount) : '') +
       detailRow('Odometer (KM)', row.odometerKm || '-') +
+      '<div class="odo-line no-print" id="dispOdoLine"></div>' +
       detailRow(needsLiters_(row) ? 'Requested Liters' : 'Approved Liters', row.approvedLiters) +
       (row.callingRemarks ? detailRow('Caller Remarks', row.callingRemarks) : '') +
       (row.managerRemarks ? detailRow('Manager Remarks', row.managerRemarks) : '') +
@@ -745,6 +811,7 @@
     if (isCredit && row.pumpLocation) pumpInput.value = row.pumpLocation;
     updateAmount();
     document.getElementById('dispenseCard').style.display = 'block';
+    loadDispOdo_(row);
   }
 
   // CR### entries, or a Back Date (BACKD###) entry submitted with Credit ticked
