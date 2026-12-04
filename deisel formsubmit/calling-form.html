@@ -1101,7 +1101,7 @@
     var ref = lastOdoReference_();
     if (ref && cur < ref.km) {
       return '⚠️ पिछली रिफ्यूलिंग का ओडोमीटर ' + ref.km + ' KM था' + (ref.when ? ' (' + fmtDay_(ref.when) + ')' : '') +
-             ' — आपने ' + cur + ' डाला है, जो उससे कम है। कृपया रीडिंग जाँच लें।';
+             ' — आपने ' + cur + ' डाला है, जो उससे कम है। कृपया रीडिंग जाँच लें। (' + (Math.round((cur - ref.km) * 10) / 10) + ' KM)';
     }
     return '';
   }
