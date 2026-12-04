@@ -661,26 +661,55 @@
     return allRequests.filter(function(r){ return inDateFilter_(r.createdAt); });
   }
 
+  /* On a weak network the newest 300 requests show first (and instantly from the phone's copy on the
+     next visit); the full data (about 3 MB) follows and then the totals are filled in. */
+  var ADMIN_RECENT_KEY = 'admin_recent_v1';
+  var overviewRun = 0;
   function loadOverview(){
     if (!APPS_SCRIPT_URL) {
       statsRow.innerHTML = '<div class="ov-empty">⚠️ Setup pending: paste the APPS_SCRIPT_URL.</div>';
       ovBody.innerHTML = '';
       return;
     }
-    ovBody.innerHTML = '<tr><td colspan="13" class="ov-loading">Loading...</td></tr>';
-    fetch(APPS_SCRIPT_URL + '?action=list&source=all')
+    var run = ++overviewRun;
+    var firstLoad = !allRequests.length;
+    function paintPartial(rows){
+      allRequests = rows;
+      renderTable();
+      statsRow.innerHTML = '<div class="ov-loading">Poora data aa raha hai… abhi latest ' + rows.length + ' requests dikh rahi hain.</div>';
+    }
+    function loadFull(){
+      return fetch(APPS_SCRIPT_URL + '?action=list&source=all')
+        .then(function(r){ return r.json(); })
+        .then(function(res){
+          if (run !== overviewRun) return;
+          if (!res.ok) { ovBody.innerHTML = '<tr><td colspan="13" class="ov-empty">Error: ' + esc(res.error) + '</td></tr>'; return; }
+          allRequests = res.rows;
+          renderStats();
+          renderTable();
+          vehicleStats = aggregateVehicles(allRequests);
+          renderVehicleOverview();
+        })
+        .catch(function(err){
+          if (run !== overviewRun) return;
+          if (allRequests.length) statsRow.innerHTML = '<div class="ov-empty">Network slow: poora data nahi aaya. ↻ Refresh dabayein.</div>';
+          else ovBody.innerHTML = '<tr><td colspan="13" class="ov-empty">Network error: ' + esc(err.message) + '</td></tr>';
+        });
+    }
+    if (!firstLoad) { loadFull(); return; }
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(ADMIN_RECENT_KEY) || 'null'); } catch (e) {}
+    if (saved && saved.length) paintPartial(saved);
+    else ovBody.innerHTML = '<tr><td colspan="13" class="ov-loading">Loading...</td></tr>';
+    fetch(APPS_SCRIPT_URL + '?action=list&source=all&limit=300')
       .then(function(r){ return r.json(); })
       .then(function(res){
-        if (!res.ok) { ovBody.innerHTML = '<tr><td colspan="13" class="ov-empty">Error: ' + esc(res.error) + '</td></tr>'; return; }
-        allRequests = res.rows;
-        renderStats();
-        renderTable();
-        vehicleStats = aggregateVehicles(allRequests);
-        renderVehicleOverview();
+        if (run !== overviewRun || !res.ok) return;
+        try { localStorage.setItem(ADMIN_RECENT_KEY, JSON.stringify(res.rows)); } catch (e) {}
+        paintPartial(res.rows);
       })
-      .catch(function(err){
-        ovBody.innerHTML = '<tr><td colspan="13" class="ov-empty">Network error: ' + esc(err.message) + '</td></tr>';
-      });
+      .catch(function(){ /* the full load below still runs */ })
+      .then(loadFull);
   }
 
   /* ---------- Credit Diesel — its own tab, only shown here ---------- */

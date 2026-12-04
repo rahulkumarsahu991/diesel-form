@@ -862,22 +862,43 @@
     return out;
   }
 
+  /* Approve / Reject on a weak network: 25 s limit; if the reply is lost or the server says it was
+     already done, the request's real status is checked, so the button never stays stuck and a tap
+     that did save is shown as saved. */
+  function mgrPost_(payload, wanted){
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 25000) : null;
+    function checkDone(failure){
+      return fetch(APPS_SCRIPT_URL + '?action=get&id=' + encodeURIComponent(payload.id))
+        .then(function(r){ return r.json(); })
+        .then(function(g){ return (g.ok && g.row && g.row.status === wanted) ? { ok: true, requestId: payload.id } : failure; },
+              function(){ return failure; });
+    }
+    return fetch(APPS_SCRIPT_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload),
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function(r){ return r.json(); })
+      .then(function(res){
+        if (timer) clearTimeout(timer);
+        return (!res.ok && /already/i.test(res.error || '')) ? checkDone(res) : res;
+      }, function(){
+        if (timer) clearTimeout(timer);
+        return checkDone({ ok: false, error: 'Network slow hai — save hua ya nahi pata nahi chala. Thodi der baad dobara dabayein (double nahi hoga).' });
+      });
+  }
+
   function doApprove(id, card, body, actions){
     var fields = readFields(card);
     var managerName = document.getElementById('managerName').value.trim();
     if (!managerName) { alert('Please fill in Manager Name first (above).'); return; }
 
     setActionsLoading(actions, true);
-    fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'approve', id: id, managerName: managerName,
-        vehicleNo: fields.vehicleNo, driverId: fields.driverId, driverName: fields.driverName,
-        routeTrip: fields.routeTrip, pumpLocation: fields.pumpLocation,
-        approvedLiters: fields.approvedLiters, managerRemarks: fields.managerRemarks
-      })
-    }).then(function(r){ return r.json(); }).then(function(res){
+    mgrPost_({
+      action: 'approve', id: id, managerName: managerName,
+      vehicleNo: fields.vehicleNo, driverId: fields.driverId, driverName: fields.driverName,
+      routeTrip: fields.routeTrip, pumpLocation: fields.pumpLocation,
+      approvedLiters: fields.approvedLiters, managerRemarks: fields.managerRemarks
+    }, 'Approved').then(function(res){
       if (!res.ok) { showCardError(body, res.error); setActionsLoading(actions, false); return; }
       mgrCacheClear_();
       actions.remove();
@@ -895,11 +916,7 @@
     if (!confirm('Reject this request?')) return;
 
     setActionsLoading(actions, true);
-    fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'reject', id: id, managerName: managerName, managerRemarks: fields.managerRemarks })
-    }).then(function(r){ return r.json(); }).then(function(res){
+    mgrPost_({ action: 'reject', id: id, managerName: managerName, managerRemarks: fields.managerRemarks }, 'Rejected').then(function(res){
       if (!res.ok) { showCardError(body, res.error); setActionsLoading(actions, false); return; }
       mgrCacheClear_();
       loadList();
