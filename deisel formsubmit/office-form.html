@@ -407,7 +407,7 @@
         <button class="fuel-mode active" type="button" data-fuel="Diesel">⛽ DIESEL</button>
         <button class="fuel-mode" type="button" data-fuel="Urea">🪣 UREA</button>
       </div>
-      <form id="reqForm">
+      <form id="reqForm" autocomplete="off">
         <div class="vlabel-row">
           <label>Vehicle No <span class="req">*</span></label>
           <span class="backdate-btn-wrap">
@@ -767,7 +767,30 @@
     try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
   }
 
+  /* The saved entry is brought back ONLY when the page reloaded while the camera was open (phones
+     sometimes close the page to free memory when the camera starts). A normal refresh / reopening
+     gives a clean, empty form. */
+  var CAM_FLAG_KEY = 'officeCameraOpen';
+  document.addEventListener('click', function(e){
+    if (e.target && e.target.matches && e.target.matches('input[type=file]')) {
+      try { localStorage.setItem(CAM_FLAG_KEY, String(Date.now())); } catch (err) {}
+    }
+  }, true);
+  function clearCamFlag_(){ try { localStorage.removeItem(CAM_FLAG_KEY); } catch (err) {} }
+  document.addEventListener('change', function(e){
+    if (e.target && e.target.matches && e.target.matches('input[type=file]')) clearCamFlag_();
+  }, true);
+  // Back on this same page after the camera (no reload): the flag is no longer needed
+  window.addEventListener('focus', function(){ setTimeout(clearCamFlag_, 2000); });
+  function cameraReloaded_(){
+    var t = 0;
+    try { t = Number(localStorage.getItem(CAM_FLAG_KEY)) || 0; } catch (err) {}
+    return t > 0 && Date.now() - t < 15 * 60 * 1000;
+  }
+
   function restoreDraft_(){
+    if (!cameraReloaded_()) { clearDraft_(); return; } // normal refresh: start empty
+    clearCamFlag_();
     var raw;
     try { raw = localStorage.getItem(DRAFT_KEY); } catch (e) { return; }
     if (!raw) return;
