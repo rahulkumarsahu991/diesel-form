@@ -508,11 +508,37 @@ function newestFirstByCreated_(a, b) {
   return tb - ta;
 }
 
+// Office-Tanker entries go straight to the Diesel Team, so "Approved At" is the fill time. When
+// someone corrects that date by hand in the sheet to an EARLIER day (e.g. a fill of 17-12 entered on
+// 24-12), that earlier date is shown everywhere (forms, history, admin) instead of the entry date.
+// A Back Date entry (OTB) already carries the picked day in Created At, so it is not affected.
+function sheetDate_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  var s = String(v || '').trim();
+  if (!s) return null;
+  var m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/); // 17-12-2026 / 17/12/2026 typed as text
+  if (m) {
+    try {
+      return Utilities.parseDate(m[3] + '-' + m[2] + '-' + m[1] + ' ' + (m[4] || '00') + ':' + (m[5] || '00'), TIMEZONE, 'yyyy-M-d H:mm');
+    } catch (e) { return null; }
+  }
+  var d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+function officeFillDate_(row, created) {
+  if (!/^OT/i.test(String(row[COL.ID - 1] || ''))) return created;
+  var a = sheetDate_(row[COL.APPROVED_AT - 1]);
+  if (!a) return created;
+  var c = sheetDate_(created);
+  return (!c || a.getTime() < c.getTime()) ? a : created;
+}
+
 function rowToObj_(row) {
   // Blank date cells are filled in from the saved copy (hidden OTP column) / receipt number,
   // so the date still shows even before the sheet itself is repaired.
   var stamp = row[COL.OTP - 1];
   var createdAt = row[COL.CREATED_AT - 1] || stampGet_(stamp, 'CT') || '';
+  createdAt = officeFillDate_(row, createdAt);
   var status = row[COL.STATUS - 1];
   var approvedAt = row[COL.APPROVED_AT - 1] || stampGet_(stamp, 'AT') || '';
   var dispensedAt = row[COL.DISP_AT - 1];
@@ -796,8 +822,10 @@ function readVehicleHistoryRows_(sheet, target, fuelType, includeOpen, fromRow, 
     // createdAt + dispensedAt are both returned so the form can show both. A Back
     // Date request records a fill from an earlier day, so it is ordered by the
     // date the caller picked (Created At), not by when it was dispensed.
-    var isBackDate = /^(BACKD|PDB)/i.test(String(r[COL.ID - 1]));
-    var createdHealed = r[COL.CREATED_AT - 1] || stampGet_(r[COL.OTP - 1], 'CT') || '';
+    var rawCreated = r[COL.CREATED_AT - 1] || stampGet_(r[COL.OTP - 1], 'CT') || '';
+    var createdHealed = officeFillDate_(r, rawCreated);
+    // Office-Tanker Back Date (OTB) and an Office entry whose fill date was corrected by hand count as back-dated
+    var isBackDate = /^(BACKD|PDB|OTB)/i.test(String(r[COL.ID - 1])) || createdHealed !== rawCreated;
     var dispAt = open ? '' : (r[COL.DISP_AT - 1] || stampGet_(r[COL.OTP - 1], 'DT') || dispenseTimeFromReceipt_(r[COL.RECEIPT - 1]));
     rows.push({
       id: r[COL.ID - 1],
