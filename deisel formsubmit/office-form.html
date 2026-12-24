@@ -351,6 +351,14 @@
     .live-fab{width:52px;height:52px;right:14px;bottom:16px;}
     .live-panel{right:14px;bottom:80px;}
   }
+  .vlabel-row{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;}
+  .vlabel-row label{margin-bottom:0;}
+  .backdate-btn-wrap{position:relative;display:inline-block;flex-shrink:0;}
+  .backdate-btn{width:auto;margin:0 0 4px;padding:6px 12px;font-size:12px;font-weight:700;border-radius:8px;border:1px solid rgba(217,119,6,.5);background:rgba(245,158,11,.14);color:#b45309;cursor:pointer;}
+  .backdate-btn-wrap input[type=date]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0;padding:0;border:0;}
+  .backdate-btn.active{background:#d97706;color:#fff;border-color:#d97706;}
+  .backdate-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 6px;padding:8px 12px;border-radius:8px;background:rgba(245,158,11,.14);border:1px solid rgba(217,119,6,.45);color:#92400e;font-size:13px;font-weight:700;}
+  .backdate-banner button{width:auto;margin:0;padding:2px 8px;background:transparent;border:none;color:#92400e;font-size:15px;cursor:pointer;}
 </style>
 </head>
 <body>
@@ -390,7 +398,17 @@
         <button class="fuel-mode" type="button" data-fuel="Urea">🪣 UREA</button>
       </div>
       <form id="reqForm">
-        <label>Vehicle No <span class="req">*</span></label>
+        <div class="vlabel-row">
+          <label>Vehicle No <span class="req">*</span></label>
+          <span class="backdate-btn-wrap">
+            <button type="button" class="backdate-btn" id="backDateBtn">📅 Back Date</button>
+            <input type="date" id="backDateInput" tabindex="-1" aria-label="Back date">
+          </span>
+        </div>
+        <div class="backdate-banner" id="backDateBanner" style="display:none;">
+          <span id="backDateText"></span>
+          <button type="button" id="backDateClear" title="Remove back date">✕</button>
+        </div>
         <div class="autocomplete-wrap">
           <input type="text" id="vehicleNo" required autocomplete="off" placeholder="Type to search...">
           <div class="suggestions" id="vehicleSuggestions"></div>
@@ -726,6 +744,8 @@
           beforePhoto: beforePhoto.getDataUrl(),
           beforePhotoConfirmed: document.getElementById('beforePhotoConfirm').checked,
           afterPhoto: afterPhoto.getDataUrl(),
+      backDate: backDateInput.value,
+          backDate: document.getElementById('backDateInput').value,
           afterPhotoConfirmed: document.getElementById('afterPhotoConfirm').checked
         };
         localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -755,6 +775,7 @@
     currentLocationInput.value = draft.currentLocation || '';
     document.getElementById('requestedBy').value = draft.requestedBy || '';
     document.getElementById('callingRemarks').value = draft.callingRemarks || '';
+    window.__draftBackDate = draft.backDate || '';
 
     if (draft.fuelType === 'Urea') document.querySelector('.fuel-mode[data-fuel="Urea"]').click();
     if (draft.beforePhoto) beforePhoto.restore(draft.beforePhoto, draft.beforePhotoConfirmed);
@@ -1086,6 +1107,7 @@
 
   function resetAfterSubmit_(){
     form.reset();
+    clearBackDate_();
     fetchedDriver = null;
     driverInfo.className = 'driver-info';
     driverNameAuto.value = '';
@@ -1150,6 +1172,41 @@
   setInterval(flushOutbox_, 20000);
   flushOutbox_();
 
+  /* ---------- Back Date: record a fill from an earlier date ----------
+     Picking a date saves the entry with that date (ID OTB###); it still goes straight to the
+     Diesel Team like every Office/Tanker entry. */
+  var backDateInput = document.getElementById('backDateInput');
+  var backDateBtn = document.getElementById('backDateBtn');
+  var backDateBanner = document.getElementById('backDateBanner');
+  var backDateText = document.getElementById('backDateText');
+  (function(){
+    var t = new Date();
+    backDateInput.max = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+  })();
+  backDateInput.addEventListener('click', function(){
+    try { if (backDateInput.showPicker) backDateInput.showPicker(); } catch(e) { /* native tap still opens it */ }
+  });
+  function submitLabel_(){ return backDateInput.value ? 'Submit Back Date — Send to Diesel Team' : 'Submit — Send to Diesel Team'; }
+  function applyBackDate_(){
+    var v = backDateInput.value;
+    if (!v) { clearBackDate_(); return; }
+    var p = v.split('-');
+    var label = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    backDateText.textContent = '📅 Back Date: ' + label + ' — saved with that date (goes straight to the Diesel Team)';
+    backDateBanner.style.display = 'flex';
+    backDateBtn.classList.add('active');
+    if (!submitBtn.disabled) submitBtn.textContent = submitLabel_();
+  }
+  function clearBackDate_(){
+    backDateInput.value = '';
+    backDateBanner.style.display = 'none';
+    backDateBtn.classList.remove('active');
+    if (!submitBtn.disabled) submitBtn.textContent = submitLabel_();
+  }
+  backDateInput.addEventListener('change', applyBackDate_);
+  document.getElementById('backDateClear').addEventListener('click', clearBackDate_);
+  if (window.__draftBackDate) { backDateInput.value = window.__draftBackDate; applyBackDate_(); }
+
   /* ---------- Submit ---------- */
   form.addEventListener('submit', function(e){
     e.preventDefault();
@@ -1203,7 +1260,7 @@
         sendNotify_(res.requestId);
         localStorage.setItem('officeReqByName', payload.requestedBy);
         myNameInput.value = payload.requestedBy;
-        showMsg('ok', '✅ Submitted! Request ID:<br><span class="req-id">' + res.requestId + '</span><div class="hint">This goes straight to the Diesel Team — no manager approval needed.</div>');
+        showMsg('ok', '✅ Submitted! Request ID:<br><span class="req-id">' + res.requestId + '</span><div class="hint">' + (/^OTB/i.test(res.requestId) ? 'Saved with the Back Date you picked. ' : '') + 'This goes straight to the Diesel Team — no manager approval needed.</div>');
         resetAfterSubmit_();
       } else {
         showMsg('err', '❌ Error: ' + res.error);
@@ -1224,7 +1281,7 @@
     .finally(function(){
       clearTimeout(slowTimer);
       submitBtn.disabled = false;
-      submitBtn.textContent = 'Submit — Send to Diesel Team';
+      submitBtn.textContent = submitLabel_();
     });
   });
 

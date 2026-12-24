@@ -1417,6 +1417,15 @@ function createOfficeRequest_(body) {
   var beforePhotoUrl = uploadPhotoFromDataUrl_(body.beforePhoto, 'office_' + safeVehicle + '_' + stamp + '_before');
   var afterPhotoUrl = uploadPhotoFromDataUrl_(body.afterPhoto, 'office_' + safeVehicle + '_' + stamp + '_after');
 
+  var backAt = null;
+  var picked = String(body.backDate || '').trim();
+  if (picked) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(picked)) return { ok: false, error: 'Pick a valid Back Date.' };
+    if (picked > Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd')) return { ok: false, error: 'Back Date cannot be in the future.' };
+    if (picked < '2020-01-01') return { ok: false, error: 'Back Date is too old.' };
+    backAt = Utilities.parseDate(picked + ' ' + Utilities.formatDate(new Date(), TIMEZONE, 'HH:mm:ss'), TIMEZONE, 'yyyy-MM-dd HH:mm:ss');
+  }
+
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
@@ -1424,14 +1433,15 @@ function createOfficeRequest_(body) {
     if (dup) return { ok: true, requestId: dup, duplicate: true };
     var sheet = getOfficeSheet_();
     var nextRow = sheet.getLastRow() + 1;
-    var seq = nextOfficeRequestSeq_(sheet);
-    var id = 'OT' + pad_(seq, 3);
+    // Back Date (OTB###): "Created At" = the picked day (with the current time of day)
+    var id = backAt ? ('OTB' + pad_(nextBackDateSeq_(sheet, 'OTB'), 3)) : ('OT' + pad_(nextOfficeRequestSeq_(sheet), 3));
     var now = new Date();
+    var createdAt = backAt || now;
     var liters = Number(body.requestedLiters) || 0;
 
     var row = [];
     row[COL.ID - 1] = id;
-    row[COL.CREATED_AT - 1] = now;
+    row[COL.CREATED_AT - 1] = createdAt;
     row[COL.VEHICLE - 1] = body.vehicleNo || '';
     row[COL.DRIVER_ID - 1] = body.driverId || '';
     row[COL.DRIVER - 1] = body.driverName || '';
@@ -1460,7 +1470,7 @@ function createOfficeRequest_(body) {
     sheet.getRange(nextRow, 1, 1, HEADERS.length).setValues([fillEmpty_(row)]);
     SpreadsheetApp.flush();
     rowIdxAdd_(sheet, id, nextRow);
-    ensureDateCells_(sheet, nextRow, now, now);
+    ensureDateCells_(sheet, nextRow, createdAt, now);
     rememberClientId_(body, id);
     return { ok: true, requestId: id };
   } finally {
