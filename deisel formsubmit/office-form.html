@@ -359,6 +359,16 @@
   .backdate-btn.active{background:#d97706;color:#fff;border-color:#d97706;}
   .backdate-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 6px;padding:8px 12px;border-radius:8px;background:rgba(245,158,11,.14);border:1px solid rgba(217,119,6,.45);color:#92400e;font-size:13px;font-weight:700;}
   .backdate-banner button{width:auto;margin:0;padding:2px 8px;background:transparent;border:none;color:#92400e;font-size:15px;cursor:pointer;}
+  .cr-tag{display:inline-block;background:#7c3aed;color:#fff;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;letter-spacing:.3px;vertical-align:middle;}
+  .bd-tag{display:inline-block;background:#d97706;color:#fff;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;letter-spacing:.3px;vertical-align:middle;}
+  .pd-tag{display:inline-block;background:#059669;color:#fff;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;letter-spacing:.3px;vertical-align:middle;}
+  .pp-tag{display:inline-block;background:#0f766e;color:#fff;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;letter-spacing:.3px;vertical-align:middle;}
+  .ho-tag{display:inline-block;font-size:10px;font-weight:700;padding:1px 7px;border-radius:999px;}
+  .ho-Pending{background:#fef3c7;color:#b45309;}
+  .ho-Approved{background:#dcfce7;color:#15803d;}
+  .history-box tr.pump-row td{background:rgba(20,184,166,.20);}
+  .history-box tr.pump-row td:first-child{box-shadow:inset 4px 0 0 #0f766e;}
+  .history-box .h-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
 </style>
 </head>
 <body>
@@ -923,33 +933,91 @@
       .catch(function(){ /* best-effort — Driver ID/name can still be entered manually */ });
   }
 
+  /* Last 5 refuelings — same table as the Calling form: Created / Dispensed / Liters / Odometer /
+     Avg KM/L / Driver, with CR / BD / PD tags, still-open requests (Pending / Approved) and fills
+     made at a pump outside the app (pump sheet, teal rows; a fill that also has an app entry shows
+     once). ONE server call. The pump sheet holds diesel fills, so the Urea tab shows app fills only. */
   function loadVehicleHistory(vehicle){
     if (!vehicle || !APPS_SCRIPT_URL) { vehicleHistoryBox.style.display = 'none'; return; }
-    var fuelIcon = selectedFuelType === 'Urea' ? '🪣' : '🕓';
-    var fuelSuffix = ' (' + selectedFuelType + ')';
+    var fuel = selectedFuelType;
+    var fuelIcon = fuel === 'Urea' ? '🪣' : '🕓';
+    var fuelSuffix = ' (' + fuel + ')';
     vehicleHistoryBox.style.display = 'block';
     vehicleHistoryBox.innerHTML = '<div class="h-title">' + fuelIcon + ' ' + esc(vehicle) + ' — Last Refueling' + fuelSuffix + '</div><div class="h-msg">Loading...</div>';
-    // Filtering/trimming happens on the server — the full request list is never downloaded
-    fetch(APPS_SCRIPT_URL + '?action=history&limit=5&vehicle=' + encodeURIComponent(vehicle) + '&fuelType=' + encodeURIComponent(selectedFuelType))
+    fetch(APPS_SCRIPT_URL + '?action=history&limit=5&includeOpen=1' + (fuel === 'Urea' ? '' : '&withPump=1') +
+          '&vehicle=' + encodeURIComponent(vehicle) + '&fuelType=' + encodeURIComponent(fuel))
       .then(function(r){ return r.json(); })
       .then(function(res){
-        if (vehicleInput.value.trim() !== vehicle) return; // stale response, ignore
+        if (vehicleInput.value.trim() !== vehicle || selectedFuelType !== fuel) return; // stale response, ignore
         if (!res.ok) { vehicleHistoryBox.innerHTML = '<div class="h-title">' + fuelIcon + ' Last Refueling' + fuelSuffix + '</div><div class="h-msg">Error: ' + esc(res.error) + '</div>'; return; }
-        var entries = res.rows;
+        var appRows = res.rows || [];
+        var pumpRows = (res.pumpRows || []).filter(function(p){ return !isDupPumpRow_(p, appRows); });
+        var entries = appRows.concat(pumpRows);
+        entries.sort(function(a, b){
+          var ta = new Date(a.sortAt || a.dispensedAt || a.createdAt).getTime();
+          var tb = new Date(b.sortAt || b.dispensedAt || b.createdAt).getTime();
+          return (isNaN(tb) ? -Infinity : tb) - (isNaN(ta) ? -Infinity : ta);
+        });
+        entries = entries.slice(0, 5);
         if (!entries.length) {
-          vehicleHistoryBox.innerHTML = '<div class="h-title">' + fuelIcon + ' ' + esc(vehicle) + ' — Last Refueling' + fuelSuffix + '</div><div class="h-msg">No previous ' + selectedFuelType + ' refueling found for this vehicle.</div>';
+          vehicleHistoryBox.innerHTML = '<div class="h-title">' + fuelIcon + ' ' + esc(vehicle) + ' — Last Refueling' + fuelSuffix + '</div><div class="h-msg">No previous ' + fuel + ' refueling found for this vehicle.</div>';
           return;
         }
         vehicleHistoryBox.innerHTML = '<div class="h-title">' + fuelIcon + ' ' + esc(vehicle) + ' — Last ' + entries.length + ' Refueling' + fuelSuffix + '</div>' +
-          '<table><thead><tr><th>Date</th><th>Liters</th><th>Odometer</th><th>Driver</th></tr></thead><tbody>' +
-          entries.map(function(r){
-            return '<tr><td>' + fmtDate(r.dispensedAt) + '</td><td>' + esc(r.actualLiters) + '</td><td>' + esc(r.odometerKm || '-') + '</td><td>' + esc(r.driverName || '-') + '</td></tr>';
-          }).join('') + '</tbody></table>';
+          '<div class="h-scroll"><table><thead><tr><th>Created</th><th>Dispensed</th><th>Liters</th><th>Odometer</th><th>Avg (KM/L)</th><th>Driver</th></tr></thead><tbody>' +
+          entries.map(function(r, idx){
+            var litersCell = r.isCredit ? '<span class="cr-tag">CR</span> ' + esc(r.actualLiters) : (r.isBackDate ? '<span class="bd-tag">BD</span> ' + esc(r.actualLiters) : (r.isParty ? '<span class="pd-tag">PD</span> ' + esc(r.actualLiters) : esc(r.actualLiters)));
+            var dispCell = r.dispensedAt ? (r.isPump ? fmtDay_(r.dispensedAt) : fmtShort_(r.dispensedAt))
+              : (r.status === 'Pending' || r.status === 'Approved' ? '<span class="ho-tag ho-' + r.status + '">' + (r.status === 'Pending' ? '⏳ Pending' : '✔ Approved') + '</span>' : '-');
+            return '<tr' + (r.isPump ? ' class="pump-row"' : '') + '><td>' + (r.isPump ? fmtDay_(r.createdAt) : fmtShort_(r.createdAt)) + '</td><td>' + dispCell +
+              '</td><td>' + litersCell + '</td><td>' + esc(r.odometerKm || '-') + '</td><td>' + avgCell_(entries, idx) + '</td><td>' +
+              (r.isPump ? '<span class="pp-tag">PUMP</span> ' + esc(r.pumpName) : esc(r.driverName || '-')) + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
       })
       .catch(function(err){
         if (vehicleInput.value.trim() !== vehicle) return;
         vehicleHistoryBox.innerHTML = '<div class="h-title">' + fuelIcon + ' Last Refueling' + fuelSuffix + '</div><div class="h-msg">Network error: ' + esc(err.message) + '</div>';
       });
+  }
+
+  /* Avg KM/L between two fills: (next odometer - this odometer) / this fill's liters. Newest row has no "next" yet. */
+  function kmPerLiterPair_(newer, older){
+    if (!older.dispensedAt) return null; // only fills that were actually dispensed
+    var o1 = Number(older.odometerKm), o2 = Number(newer.odometerKm), l = Number(older.actualLiters);
+    if (!(o1 > 0) || !(o2 > 0) || !(l > 0) || o2 <= o1) return null;
+    return { km: o2 - o1, liters: l };
+  }
+  function avgCell_(entries, idx){
+    if (idx === 0) return '-';
+    var p = kmPerLiterPair_(entries[idx - 1], entries[idx]);
+    return p ? '<b>' + (p.km / p.liters).toFixed(2) + '</b>' : '-';
+  }
+  // A pump-sheet row duplicates an app entry when it falls in that entry's day window and the liters match
+  function istDay_(d){ return Math.floor((new Date(d).getTime() + 19800000) / 86400000); }
+  function isDupPumpRow_(p, appRows){
+    var pDay = istDay_(p.dispensedAt || p.createdAt);
+    var pL = Number(p.actualLiters);
+    return appRows.some(function(a){
+      if (!a.createdAt) return false;
+      var from = istDay_(a.createdAt) - 1;
+      var to = istDay_(a.dispensedAt || a.createdAt) + 1;
+      if (isNaN(from) || isNaN(to) || pDay < from || pDay > to) return false;
+      var aL = Number(a.actualLiters);
+      if (!(aL > 0)) return true;
+      return Math.abs(pL - aL) <= Math.max(1, aL * 0.03);
+    });
+  }
+  function fmtDay_(d){
+    if (!d) return '-';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '-';
+    return t.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+  function fmtShort_(d){
+    if (!d) return '-';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '-';
+    return t.toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
   }
 
   /* ---------- Current Location: place-name suggestions (OpenStreetMap Nominatim) ----------
